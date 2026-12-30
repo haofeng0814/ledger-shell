@@ -1,0 +1,82 @@
+import UIKit
+import WebKit
+
+/// 原生壳主界面：WKWebView 加载已发布的记账本（同一份云端数据），并接收 App Intent 传来的截图
+final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    private var webView: WKWebView!
+    private var pageLoaded = false
+    private var observer: NSObjectProtocol?
+    private let startURL = URL(string: "https://snap-ledger-98209.app.workbuddy.host/?sharecode=S45CL3IPBR&shell=1")!
+    private let bg = UIColor(red: 0.949, green: 0.949, blue: 0.969, alpha: 1)
+
+    deinit {
+        if let o = observer { NotificationCenter.default.removeObserver(o) }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = bg
+
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .default()
+        let ucc = WKUserContentController()
+        ucc.addUserScript(WKUserScript(source: "window.__nativeShell = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        cfg.userContentController = ucc
+
+        webView = WKWebView(frame: view.bounds, configuration: cfg)
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 LedgerShell/1.0"
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.backgroundColor = bg
+        webView.isOpaque = false
+        view.addSubview(webView)
+        webView.load(URLRequest(url: startURL))
+
+        observer = NotificationCenter.default.addObserver(forName: .ledgerShotPending, object: nil, queue: .main) { [weak self] _ in
+            self?.flushPending()
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        flushPending()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageLoaded = true
+        flushPending()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        pageLoaded = false
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        pageLoaded = false
+    }
+
+    /// 网页里 target=_blank 的链接（如 OAuth 授权页）在同一个 WebView 里打开
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url { webView.load(URLRequest(url: url)) }
+        return nil
+    }
+
+    private func flushPending() {
+        guard pageLoaded, let dataUrl = ShotBridge.shared.take() else { return }
+        guard let encoded = jsonString(dataUrl) else { return }
+        let js = "window.__nativeShot && window.__nativeShot(\(encoded));"
+        webView.evaluateJavaScript(js) { _, error in
+            if let error = error { print("LedgerShell nativeShot js error: \(error)") }
+        }
+    }
+
+    /// 用 JSON 序列化把字符串安全包成 JS 字符串字面量（含引号）
+    private func jsonString(_ s: String) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: [s], options: []),
+              let arr = String(data: data, encoding: .utf8) else { return nil }
+        return String(arr.dropFirst().dropLast())
+    }
+}
