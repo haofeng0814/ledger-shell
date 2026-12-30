@@ -1,0 +1,33 @@
+name: build-ipa
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build unsigned app
+        run: |
+          set -o pipefail
+          xcodebuild -project LedgerShell.xcodeproj -scheme LedgerShell -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -40
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "APP=$APP"
+          test -d "$APP"
+          rm -rf Payload LedgerShell.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry LedgerShell.ipa Payload
+          ls -la LedgerShell.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LedgerShell-ipa
+          path: LedgerShell.ipa
