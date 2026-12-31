@@ -37,16 +37,22 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         observer = NotificationCenter.default.addObserver(forName: .ledgerShotPending, object: nil, queue: .main) { [weak self] _ in
             self?.flushPending()
         }
+        NotificationCenter.default.addObserver(forName: .ledgerResultPending, object: nil, queue: .main) { [weak self] _ in
+            self?.flushPendingResult()
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        LocalNotify.requestPermissionIfNeeded()
         flushPending()
+        flushPendingResult()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageLoaded = true
         flushPending()
+        flushPendingResult()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -70,6 +76,15 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let js = "window.__nativeShot && window.__nativeShot(\(encoded));"
         webView.evaluateJavaScript(js) { _, error in
             if let error = error { print("LedgerShell nativeShot js error: \(error)") }
+        }
+    }
+
+    /// 后台识别完成 → 弹出和以前一样的结果卡片（去查看 / 知道了）
+    private func flushPendingResult() {
+        guard pageLoaded, let rj = ShotBridge.shared.takeResult() else { return }
+        let js = "window.__nativeShowResult && window.__nativeShowResult(\(rj));"
+        webView.evaluateJavaScript(js) { _, error in
+            if let error = error { print("LedgerShell nativeShowResult js error: \(error)") }
         }
     }
 

@@ -1,11 +1,14 @@
 import AppIntents
 import UIKit
 
-/// 快捷指令动作「识别账单」：接收截图 → 压缩成 JPEG → 交给网页自动识别 → 记账本 App 里弹出结果卡片确认
-struct RecognizeBillIntent: AppIntent {
+/// 快捷指令动作「识别账单」：
+/// 1) 后台（不打开界面）完成识别并入账；
+/// 2) 识别成功后请求把 App 切到前台，由网页弹出和以前一样的结果卡片（去查看 / 知道了）；
+/// 3) 识别失败 / 需要登录时，用系统提示说明原因并补发通知。
+struct RecognizeBillIntent: AppIntent, ForegroundContinuableIntent {
     static var title: LocalizedStringResource = "识别账单"
-    static var description: IntentDescription? = IntentDescription("把截图识别成记账本里的一笔账单：打开记账本，自动识别并弹出结果卡片给你确认。")
-    static var openAppWhenRun: Bool = true
+    static var description: IntentDescription? = IntentDescription("把截图识别成记账本里的一笔账单：后台识别完成后跳到记账本弹出结果卡片。")
+    static var openAppWhenRun: Bool = false
 
     @Parameter(title: "截图")
     var image: IntentFile
@@ -14,24 +17,39 @@ struct RecognizeBillIntent: AppIntent {
         Summary("识别 \(\.$image) 并记入记账本")
     }
 
-    func perform() async throws -> some IntentResult & ProvidesDialog {
+    func perform() async throws -> some IntentResult {
         let raw = image.data
         guard let ui = UIImage(data: raw) else { throw RecognizeError.notImage }
         let small = ImageTool.downscale(ui, maxSide: 1600)
         guard let jpeg = small.jpegData(compressionQuality: 0.82) else { throw RecognizeError.notImage }
         let dataUrl = "data:image/jpeg;base64," + jpeg.base64EncodedString()
-        ShotBridge.shared.put(dataUrl)
-        return .result(dialog: "已交给记账本识别，结果卡片稍后弹出")
+        let outcome = await HeadlessRecognizer.shared.recognize(dataUrl: dataUrl)
+        if outcome.ok, let rj = outcome.resultJson {
+            ShotBridge.shared.putResult(rj)
+            do {
+                try await continueInForeground()
+            } catch {
+                LocalNotify.post(title: "记账本", body: outcome.text + "\n点按查看结果")
+            }
+            return .result()
+        }
+        if outcome.notify {
+            LocalNotify.post(title: "记账本", body: outcome.text)
+        }
+        throw RecognizeError.message(outcome.text)
     }
 }
 
 enum RecognizeError: Error, CustomLocalizedStringResourceConvertible {
     case notImage
+    case message(String)
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .notImage:
             return "无法读取这张图片，请重新截屏后再试"
+        case .message(let t):
+            return LocalizedStringResource(stringLiteral: t)
         }
     }
 }
