@@ -1,0 +1,64 @@
+# Codemagic 云端打包配置（免费额度即可）：生成未签名 LedgerShell.ipa
+workflows:
+  ios-unsigned:
+    name: LedgerShell 未签名 IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+    scripts:
+      - name: 1. 选择 Xcode 26 并打印版本
+        script: |
+          ls /Applications | grep -i '^Xcode' || true
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort | tail -1 || true)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer" || true; fi
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: 2. 安装 XcodeGen
+        script: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen --version
+
+      - name: 3. 生成 Xcode 工程
+        script: |
+          xcodegen generate
+
+      - name: 4. 编译（未签名）
+        script: |
+          set -o pipefail
+          if ! xcodebuild -project LedgerShell.xcodeproj -scheme LedgerShell -configuration Release -sdk iphoneos \
+              -derivedDataPath build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > build.log 2>&1; then
+            tail -80 build.log
+            tail -80 build.log > build-tail.log
+            exit 1
+          fi
+          tail -5 build.log
+
+      - name: 5. 打包未签名 IPA
+        script: |
+          set -e
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "APP=$APP"
+          test -d "$APP"
+          rm -rf Payload LedgerShell.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          # App Intents 元数据目录只认一级：若多套了一层就提回来
+          META="Payload/$(basename "$APP")/Metadata.appintents"
+          if [ -d "$META/Metadata.appintents" ]; then
+            mv "$META/Metadata.appintents/"* "$META/" || true
+            rmdir "$META/Metadata.appintents" || true
+          fi
+          zip -qry LedgerShell.ipa Payload
+          ls -la LedgerShell.ipa
+
+      - name: 6. 失败时也把日志尾部留一份
+        script: |
+          if [ -f build.log ]; then tail -120 build.log > build-tail.log || true; fi
+          ls -la || true
+
+    artifacts:
+      - LedgerShell.ipa
+      - build.log
+      - build-tail.log
