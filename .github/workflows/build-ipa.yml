@@ -7,7 +7,15 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            tag: arm
+          - os: macos-15-intel
+            tag: intel
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -58,7 +66,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: LedgerShell-ipa
+          name: LedgerShell-ipa-${{ matrix.tag }}
           path: LedgerShell.ipa
 
       - name: Publish Release (ipa + build log)
@@ -66,7 +74,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="build-${{ github.run_number }}"
-          gh release create "$TAG" --title "LedgerShell $TAG" --notes "auto build ${{ github.sha }}" || true
+          TAG="build-${{ github.run_number }}-${{ matrix.tag }}"
+          gh release create "$TAG" --title "LedgerShell $TAG" --notes "auto build ${{ github.sha }} on ${{ matrix.os }}" || true
           if [ -f LedgerShell.ipa ]; then gh release upload "$TAG" LedgerShell.ipa --clobber; fi
           if [ -f build.log ]; then tail -120 build.log > build-tail.log; gh release upload "$TAG" build-tail.log --clobber; fi
