@@ -3,20 +3,40 @@ on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
+permissions:
+  contents: write
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Select newest Xcode 26 (if present)
+        run: |
+          ls /Applications | grep -i '^Xcode' || true
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort | tail -1 || true)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+
       - name: Install XcodeGen
         run: brew install xcodegen
+
       - name: Generate Xcode project
         run: xcodegen generate
+
       - name: Build unsigned app
         run: |
           set -o pipefail
-          xcodebuild -project LedgerShell.xcodeproj -scheme LedgerShell -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -40
+          if ! xcodebuild -project LedgerShell.xcodeproj -scheme LedgerShell -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > build.log 2>&1; then
+            echo "===== BUILD FAILED ====="
+            tail -80 build.log
+            exit 1
+          fi
+          tail -5 build.log
+
       - name: Package unsigned IPA
+        if: success()
         run: |
           set -e
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
@@ -25,9 +45,28 @@ jobs:
           rm -rf Payload LedgerShell.ipa
           mkdir -p Payload
           cp -R "$APP" Payload/
+          # App Intents 元数据目录只认一级：若多套了一层就提回来
+          META="Payload/$(basename "$APP")/Metadata.appintents"
+          if [ -d "$META/Metadata.appintents" ]; then
+            mv "$META/Metadata.appintents/"* "$META/" || true
+            rmdir "$META/Metadata.appintents" || true
+          fi
           zip -qry LedgerShell.ipa Payload
           ls -la LedgerShell.ipa
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload artifact
+        if: success()
+        uses: actions/upload-artifact@v4
         with:
           name: LedgerShell-ipa
           path: LedgerShell.ipa
+
+      - name: Publish Release (ipa + build log)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" --title "LedgerShell $TAG" --notes "auto build ${{ github.sha }}" || true
+          if [ -f LedgerShell.ipa ]; then gh release upload "$TAG" LedgerShell.ipa --clobber; fi
+          if [ -f build.log ]; then tail -120 build.log > build-tail.log; gh release upload "$TAG" build-tail.log --clobber; fi
