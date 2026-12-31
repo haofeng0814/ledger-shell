@@ -31,6 +31,12 @@ targets:
           - CFBundleURLName: host.workbuddy.snap.ledger
             CFBundleURLSchemes:
               - ledgershell
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: host.workbuddy.snap.ledger
