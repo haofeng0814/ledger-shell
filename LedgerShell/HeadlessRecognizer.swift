@@ -111,31 +111,35 @@ final class HeadlessRecognizer: NSObject, WKScriptMessageHandler, WKNavigationDe
         shotStarted = true
         pendingDataUrl = nil
         let js = "return await window.__nativeHeadlessShot(dataUrl);"
-        wv.callAsyncJavaScript(js, arguments: ["dataUrl": dataUrl], in: nil, contentWorld: .page) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch result {
-                case .success(let value):
-                    if let d = value as? [String: Any], let text = d["text"] as? String {
-                        let ok = (d["ok"] as? Bool) ?? ((d["ok"] as? NSNumber)?.boolValue ?? false)
-                        let notify = (d["notify"] as? Bool) ?? ((d["notify"] as? NSNumber)?.boolValue ?? false)
-                        let needsLogin = (d["needsLogin"] as? Bool) ?? ((d["needsLogin"] as? NSNumber)?.boolValue ?? false)
-                        var rjson: String? = nil
-                        if let r = d["result"], JSONSerialization.isValidJSONObject(["result": r]),
-                           let data = try? JSONSerialization.data(withJSONObject: ["result": r], options: []),
-                           let s = String(data: data, encoding: .utf8) {
-                            rjson = s
-                        }
-                        self.finish(HeadlessOutcome(ok: ok, text: text, notify: notify, needsLogin: needsLogin, resultJson: rjson))
-                    } else if let s = value as? String {
-                        self.finish(HeadlessOutcome(ok: true, text: s, notify: false, needsLogin: false))
-                    } else {
-                        self.finish(HeadlessOutcome(ok: false, text: "识别没有返回结果，请打开记账本看看", notify: true, needsLogin: false))
-                    }
-                case .failure(let error):
-                    self.finish(HeadlessOutcome(ok: false, text: "识别脚本出错：" + error.localizedDescription, notify: true, needsLogin: false))
-                }
+        /* 用 async/await 版本：新版 SDK 已移除带 completionHandler 的旧重载 */
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            do {
+                let value = try await wv.callAsyncJavaScript(js, arguments: ["dataUrl": dataUrl], in: nil, contentWorld: .page)
+                self.handleShotValue(value)
+            } catch {
+                self.finish(HeadlessOutcome(ok: false, text: "识别脚本出错：" + error.localizedDescription, notify: true, needsLogin: false))
             }
+        }
+    }
+
+    @MainActor
+    private func handleShotValue(_ value: Any) {
+        if let d = value as? [String: Any], let text = d["text"] as? String {
+            let ok = (d["ok"] as? Bool) ?? ((d["ok"] as? NSNumber)?.boolValue ?? false)
+            let notify = (d["notify"] as? Bool) ?? ((d["notify"] as? NSNumber)?.boolValue ?? false)
+            let needsLogin = (d["needsLogin"] as? Bool) ?? ((d["needsLogin"] as? NSNumber)?.boolValue ?? false)
+            var rjson: String? = nil
+            if let r = d["result"], JSONSerialization.isValidJSONObject(["result": r]),
+               let data = try? JSONSerialization.data(withJSONObject: ["result": r], options: []),
+               let s = String(data: data, encoding: .utf8) {
+                rjson = s
+            }
+            finish(HeadlessOutcome(ok: ok, text: text, notify: notify, needsLogin: needsLogin, resultJson: rjson))
+        } else if let s = value as? String {
+            finish(HeadlessOutcome(ok: true, text: s, notify: false, needsLogin: false))
+        } else {
+            finish(HeadlessOutcome(ok: false, text: "识别没有返回结果，请打开记账本看看", notify: true, needsLogin: false))
         }
     }
 
