@@ -32,13 +32,16 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         webView.backgroundColor = bg
         webView.isOpaque = false
         view.addSubview(webView)
-        webView.load(URLRequest(url: startURL))
+        webView.load(URLRequest(url: startURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25))
 
         observer = NotificationCenter.default.addObserver(forName: .ledgerShotPending, object: nil, queue: .main) { [weak self] _ in
             self?.flushPending()
         }
         NotificationCenter.default.addObserver(forName: .ledgerResultPending, object: nil, queue: .main) { [weak self] _ in
             self?.flushPendingResult()
+        }
+        NotificationCenter.default.addObserver(forName: .ledgerBillPending, object: nil, queue: .main) { [weak self] _ in
+            self?.flushPendingBill()
         }
     }
 
@@ -47,12 +50,14 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         LocalNotify.requestPermissionIfNeeded()
         flushPending()
         flushPendingResult()
+        flushPendingBill()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageLoaded = true
         flushPending()
         flushPendingResult()
+        flushPendingBill()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -85,6 +90,15 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let js = "window.__nativeShowResult && window.__nativeShowResult(\(rj));"
         webView.evaluateJavaScript(js) { _, error in
             if let error = error { print("LedgerShell nativeShowResult js error: \(error)") }
+        }
+    }
+
+    /// 深链打开某笔账单详情（点系统卡片里的「去查看」时）
+    private func flushPendingBill() {
+        guard pageLoaded, let id = ShotBridge.shared.takeBill() else { return }
+        let js = "window.__nativeOpenBill && window.__nativeOpenBill(\(id));"
+        webView.evaluateJavaScript(js) { _, error in
+            if let error = error { print("LedgerShell nativeOpenBill js error: \(error)") }
         }
     }
 

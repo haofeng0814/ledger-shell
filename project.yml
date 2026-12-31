@@ -27,6 +27,10 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: host.workbuddy.snap.ledger
+            CFBundleURLSchemes:
+              - ledgershell
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: host.workbuddy.snap.ledger

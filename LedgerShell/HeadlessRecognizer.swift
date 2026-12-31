@@ -64,7 +64,12 @@ final class HeadlessRecognizer: NSObject, WKScriptMessageHandler, WKNavigationDe
         let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: cfg)
         wv.navigationDelegate = self
         webView = wv
-        wv.load(URLRequest(url: startURL))
+        /* 先清网页缓存再加载：保证拿到与当前原生壳配套的最新版页面脚本（登录态 localStorage 不受影响） */
+        WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeDiskCache], modifiedSince: Date.distantPast) {
+            DispatchQueue.main.async {
+                wv.load(URLRequest(url: self.startURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
+            }
+        }
         let work = DispatchWorkItem { [weak self] in
             self?.finish(HeadlessOutcome(ok: false, text: "识别超时，请再试一次", notify: true, needsLogin: false))
         }
