@@ -51,14 +51,14 @@ struct LedgerResultSnippetIntent: SnippetIntent {
     static var title: LocalizedStringResource = "记账结果"
     static var description: IntentDescription? = IntentDescription("在屏幕上展示截图识别的结果卡片")
 
-    @Parameter(title: "类型") var type: String = "info"
-    @Parameter(title: "账单ID") var billId: Int = 0
-    @Parameter(title: "分类") var catText: String = ""
-    @Parameter(title: "金额") var amountText: String = ""
-    @Parameter(title: "商户") var merchant: String = ""
-    @Parameter(title: "时间") var timeText: String = ""
-    @Parameter(title: "规则") var ruleText: String = ""
-    @Parameter(title: "提示") var noteText: String = ""
+    @Parameter(title: "类型") var type: String
+    @Parameter(title: "账单ID") var billId: Int
+    @Parameter(title: "分类") var catText: String
+    @Parameter(title: "金额") var amountText: String
+    @Parameter(title: "商户") var merchant: String
+    @Parameter(title: "时间") var timeText: String
+    @Parameter(title: "规则") var ruleText: String
+    @Parameter(title: "提示") var noteText: String
 
     init() {}
 
@@ -87,7 +87,7 @@ struct OpenLedgerBillIntent: AppIntent {
     static var description: IntentDescription? = IntentDescription("打开记账本里对应的账单详情")
     static var openAppWhenRun: Bool = true
 
-    @Parameter(title: "账单ID") var billId: Int = 0
+    @Parameter(title: "账单ID") var billId: Int
 
     init() {}
     init(billId: Int) { self.billId = billId }
