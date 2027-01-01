@@ -12,9 +12,11 @@ struct LedgerCardInfo {
     var timeText: String = ""
     var ruleText: String = ""
     var noteText: String = ""
+    /// 被判重复的账单载荷 JSON（点「仍然要记」时回传给网页强制补记）
+    var dupJson: String = ""
 
     init(type: String = "info", billId: Int = 0, draftId: Int = 0, catText: String = "", amountText: String = "",
-         merchant: String = "", timeText: String = "", ruleText: String = "", noteText: String = "") {
+         merchant: String = "", timeText: String = "", ruleText: String = "", noteText: String = "", dupJson: String = "") {
         self.type = type
         self.billId = billId
         self.draftId = draftId
@@ -24,6 +26,7 @@ struct LedgerCardInfo {
         self.timeText = timeText
         self.ruleText = ruleText
         self.noteText = noteText
+        self.dupJson = dupJson
     }
 
     init?(json: String) {
@@ -39,6 +42,7 @@ struct LedgerCardInfo {
         timeText = (c["timeText"] as? String) ?? ""
         ruleText = (c["ruleText"] as? String) ?? ""
         noteText = (c["noteText"] as? String) ?? ""
+        dupJson = (c["dupJson"] as? String) ?? ""
         if let n = c["billId"] as? NSNumber { billId = n.intValue }
         if let s = c["billId"] as? String, let n = Int(s) { billId = n }
         if let n = c["draftId"] as? NSNumber { draftId = n.intValue }
@@ -48,7 +52,7 @@ struct LedgerCardInfo {
 
 /// 确认卡片（Confirmation Snippet）的内容视图：
 /// 只负责展示识别结果；底部两个按钮由系统根据 ConfirmationActionName 提供
-/// （左灰「去查看账单/查看账单/去确认」、右蓝「知道了」），点任一个系统都会收起卡片。
+/// （左灰「去查看账单/查看账单/去确认/知道了」、右蓝「知道了/仍然要记」），点任一个系统都会收起卡片。
 @available(iOS 26.0, *)
 struct LedgerConfirmSnippetIntent: SnippetIntent {
     static var title: LocalizedStringResource = "记账结果"
@@ -62,6 +66,7 @@ struct LedgerConfirmSnippetIntent: SnippetIntent {
     @Parameter(title: "时间") var timeText: String
     @Parameter(title: "规则") var ruleText: String
     @Parameter(title: "提示") var noteText: String
+    @Parameter(title: "重复数据") var dupJson: String
 
     init() {}
 
@@ -75,11 +80,12 @@ struct LedgerConfirmSnippetIntent: SnippetIntent {
         timeText = info.timeText
         ruleText = info.ruleText
         noteText = info.noteText
+        dupJson = info.dupJson
     }
 
     func perform() async throws -> some IntentResult & ShowsSnippetView {
         let info = LedgerCardInfo(type: type, billId: billId, draftId: draftId, catText: catText, amountText: amountText,
-                                  merchant: merchant, timeText: timeText, ruleText: ruleText, noteText: noteText)
+                                  merchant: merchant, timeText: timeText, ruleText: ruleText, noteText: noteText, dupJson: dupJson)
         return .result(view: LedgerResultCardView(info: info))
     }
 }
@@ -105,7 +111,60 @@ struct LedgerResultCardView: View {
         return ""
     }
 
+    /// 重复账单卡片里的摘要行：分类 · 商户 · 金额
+    private var dupDetail: String {
+        var parts: [String] = []
+        if !info.catText.isEmpty { parts.append(info.catText) }
+        if !info.merchant.isEmpty { parts.append(info.merchant) }
+        if !info.amountText.isEmpty { parts.append(info.amountText) }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
+        Group {
+            if info.type == "dup" {
+                dupCard
+            } else {
+                resultCard
+            }
+        }
+        .frame(maxWidth: 340)
+        .background(Color(red: 0.98, green: 0.98, blue: 0.99))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(line, lineWidth: 0.5)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    /// 重复账单卡片（像咔皮一样：图标 + 「该记录已存在，不会重复记账」+ 时间）
+    private var dupCard: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("📋")
+                .font(.system(size: 38))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("该记录已存在，不会重复记账")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !dupDetail.isEmpty {
+                    Text(dupDetail)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                if !info.timeText.isEmpty {
+                    Text(info.timeText)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 15)
+    }
+
+    private var resultCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(info.catText.isEmpty ? "识别结果" : info.catText)
@@ -157,11 +216,5 @@ struct LedgerResultCardView: View {
             }
         }
         .padding(16)
-        .frame(maxWidth: 340)
-        .background(Color(red: 0.98, green: 0.98, blue: 0.99))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(line, lineWidth: 0.5)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
