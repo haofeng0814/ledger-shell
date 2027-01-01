@@ -22,7 +22,10 @@ final class HeadlessRecognizer: NSObject, WKScriptMessageHandler, WKNavigationDe
     private var timer: DispatchWorkItem?
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
     private var pendingDataUrl: String?
+    private var pendingForceJson: String?
     private var shotStarted = false
+    private enum Mode { case shot, force }
+    private var mode: Mode = .shot
 
     /// 避免 WKUserContentController 强引用 self 造成无法释放
     private final class WeakHandler: NSObject, WKScriptMessageHandler {
@@ -42,7 +45,25 @@ final class HeadlessRecognizer: NSObject, WKScriptMessageHandler, WKNavigationDe
                     return
                 }
                 self.continuation = cont
+                self.mode = .shot
+                self.pendingForceJson = nil
                 self.begin(dataUrl: dataUrl)
+            }
+        }
+    }
+
+    /// 重复账单点「仍然要记」：把识别时保留的载荷（JSON）交给网页强制补记到账本（绕过判重）。
+    func forcePost(payloadsJson: String) async -> HeadlessOutcome {
+        await withCheckedContinuation { (cont: CheckedContinuation<HeadlessOutcome, Never>) in
+            DispatchQueue.main.async {
+                if self.continuation != nil {
+                    cont.resume(returning: HeadlessOutcome(ok: false, text: "上一次识别还在处理，请稍等几秒再试", notify: false, needsLogin: false))
+                    return
+                }
+                self.continuation = cont
+                self.mode = .force
+                self.pendingForceJson = payloadsJson
+                self.begin(dataUrl: "")
             }
         }
     }
@@ -71,7 +92,9 @@ final class HeadlessRecognizer: NSObject, WKScriptMessageHandler, WKNavigationDe
             }
         }
         let work = DispatchWorkItem { [weak self] in
-            self?.finish(HeadlessOutcome(ok: false, text: "识别超时，请再试一次", notify: true, needsLogin: false))
+            guard let self = self else { return }
+            let t = self.mode == .force ? "补记超时，请打开记账本看看是否已记上" : "识别超时，请再试一次"
+            self.finish(HeadlessOutcome(ok: false, text: t, notify: true, needsLogin: false))
         }
         timer = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 28, execute: work)
@@ -87,6 +110,8 @@ final class HeadlessRecognizer: NSObject, WKScriptMessageHandler, WKNavigationDe
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "ledgerHeadless")
         webView = nil
         pendingDataUrl = nil
+        pendingForceJson = nil
+        mode = .shot
         if bgTask != .invalid {
             UIApplication.shared.endBackgroundTask(bgTask)
             bgTask = .invalid
@@ -107,18 +132,31 @@ final class HeadlessRecognizer: NSObject, WKScriptMessageHandler, WKNavigationDe
     }
 
     private func startShot() {
-        guard !shotStarted, let wv = webView, let dataUrl = pendingDataUrl else { return }
-        shotStarted = true
-        pendingDataUrl = nil
-        let js = "return await window.__nativeHeadlessShot(dataUrl);"
+        guard !shotStarted, let wv = webView else { return }
+        let js: String
+        let args: [String: Any]
+        if mode == .force {
+            guard let fj = pendingForceJson else { return }
+            shotStarted = true
+            pendingForceJson = nil
+            js = "return await window.__nativeForcePost(payloadsJson);"
+            args = ["payloadsJson": fj]
+        } else {
+            guard let dataUrl = pendingDataUrl else { return }
+            shotStarted = true
+            pendingDataUrl = nil
+            js = "return await window.__nativeHeadlessShot(dataUrl);"
+            args = ["dataUrl": dataUrl]
+        }
         /* 用 async/await 版本：新版 SDK 已移除带 completionHandler 的旧重载 */
         Task { @MainActor [weak self] in
             guard let self = self else { return }
             do {
-                let value = try await wv.callAsyncJavaScript(js, arguments: ["dataUrl": dataUrl], in: nil, contentWorld: .page)
+                let value = try await wv.callAsyncJavaScript(js, arguments: args, in: nil, contentWorld: .page)
                 self.handleShotValue(value)
             } catch {
-                self.finish(HeadlessOutcome(ok: false, text: "识别脚本出错：" + error.localizedDescription, notify: true, needsLogin: false))
+                let t = self.mode == .force ? "补记脚本出错：" : "识别脚本出错："
+                self.finish(HeadlessOutcome(ok: false, text: t + error.localizedDescription, notify: true, needsLogin: false))
             }
         }
     }
