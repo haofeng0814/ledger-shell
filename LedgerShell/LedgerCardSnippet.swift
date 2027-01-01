@@ -81,24 +81,22 @@ struct LedgerResultSnippetIntent: SnippetIntent {
 }
 
 /// 卡片按钮「去查看」：打开记账本并直接进入这笔账单详情（支持 App 冷启动）
+/// 用 OpensIntent 让系统负责「打开 App」这一步：系统会顺手把当前卡片收起，不会再挂着
 @available(iOS 26.0, *)
 struct OpenLedgerBillIntent: AppIntent {
     static var title: LocalizedStringResource = "去查看"
     static var description: IntentDescription? = IntentDescription("打开记账本里对应的账单详情")
-    static var openAppWhenRun: Bool = true
+    static let supportedModes: IntentModes = .foreground(.immediate)
 
     @Parameter(title: "账单ID") var billId: Int
 
     init() {}
     init(billId: Int) { self.billId = billId }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & OpensIntent {
         ShotBridge.shared.putBill(billId)
-        if let u = URL(string: "ledgershell://bill?id=\(billId)") {
-            await UIApplication.shared.open(u)
-        }
-        return .result()
+        let u = URL(string: "ledgershell://bill?id=\(billId)") ?? URL(string: "ledgershell://result")!
+        return .result(opensIntent: OpenURLIntent(u))
     }
 }
 
